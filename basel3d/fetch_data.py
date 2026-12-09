@@ -9,6 +9,7 @@ Downloads (about 300 MB, roughly 3 GB unpacked during parsing):
   * SWISSIMAGE aerial photo via WMTS, 0.5 m core and 5 m region    (swisstopo, open data)
   * OpenStreetMap trees, bridges, water and railways via Overpass  (ODbL)
   * SBB CFF FFS logo SVG from Wikimedia Commons                     (trademark of SBB AG)
+  * CesiumMan rigged walking figure, Khronos glTF sample assets     (CC BY 4.0, Cesium)
 """
 import concurrent.futures as cf
 import io
@@ -186,7 +187,15 @@ def fetch_logo():
     cairosvg.svg2png(bytestring=svg, write_to=path("logo", "sbb.png"), output_width=3740)
 
 
+def fetch_man():
+    os.makedirs(path("man"), exist_ok=True)
+    url = ("https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/main/"
+           "Models/CesiumMan/glTF-Binary/CesiumMan.glb")
+    open(path("man", "CesiumMan.glb"), "wb").write(get(url))
+
+
 if __name__ == "__main__":
+    fetch_man()
     fetch_dem()
     fetch_imagery()
     fetch_osm()

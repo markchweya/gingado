@@ -155,109 +155,241 @@ def ortho_material(name, img, rough=0.8, tint=(1, 1, 1)):
     return m
 
 
-def facade_material():
-    """Procedural facade: per-building plaster colour, window grid, shopfronts, plinth."""
-    m, nodes, links = new_mat("Facade")
-    b = bsdf_of(nodes)
-    uv = nodes.new("ShaderNodeUVMap")
-    uv.uv_map = "facade"
-    sep = nodes.new("ShaderNodeSeparateXYZ")
-    links.new(uv.outputs[0], sep.inputs[0])
-    col = nodes.new("ShaderNodeVertexColor")
-    col.layer_name = "bcol"
+class NodeMath:
+    """Tiny DSL over shader math nodes: values are sockets or floats."""
 
-    def math(op, a, bval=None, clamp=False):
-        n = nodes.new("ShaderNodeMath")
-        n.operation = op
+    def __init__(self, nodes, links):
+        self.nodes, self.links = nodes, links
+
+    def op(self, operation, a, b=None, c=None, clamp=False):
+        n = self.nodes.new("ShaderNodeMath")
+        n.operation = operation
         n.use_clamp = clamp
-        for i, v in enumerate((a, bval)):
+        for i, v in enumerate((a, b, c)):
             if v is None:
                 continue
             if isinstance(v, (int, float)):
                 n.inputs[i].default_value = v
             else:
-                links.new(v, n.inputs[i])
+                self.links.new(v, n.inputs[i])
         return n.outputs[0]
 
-    u, v = sep.outputs[0], sep.outputs[1]
-    # window grid: bay 3.1 m, storey 3.3 m
-    fu = math("FRACT", math("DIVIDE", u, 3.1))
-    fv = math("FRACT", math("DIVIDE", v, 3.3))
-    in_u = math("MULTIPLY", math("GREATER_THAN", fu, 0.28), math("LESS_THAN", fu, 0.72))
-    in_v = math("MULTIPLY", math("GREATER_THAN", fv, 0.30), math("LESS_THAN", fv, 0.86))
-    wuv = nodes.new("ShaderNodeUVMap")
-    wuv.uv_map = "wall"
-    wsep = nodes.new("ShaderNodeSeparateXYZ")
-    links.new(wuv.outputs[0], wsep.inputs[0])
-    # storey index of this point; windows only on storeys fully inside the wall's height range
-    storey = math("FLOOR", math("DIVIDE", v, 3.3))
-    st_top = math("MULTIPLY", math("ADD", storey, 1.0), 3.3)
-    st_bot = math("MULTIPLY", storey, 3.3)
-    inside = math("MULTIPLY", math("LESS_THAN", st_top, math("ADD", wsep.outputs[0], 0.2)),
-                  math("GREATER_THAN", st_bot, math("SUBTRACT", wsep.outputs[1], 0.2)))
-    upper = math("MULTIPLY", math("GREATER_THAN", v, 3.6), inside)
-    win = math("MULTIPLY", math("MULTIPLY", in_u, in_v), upper)
-    # shopfronts on the ground floor
-    gu = math("FRACT", math("DIVIDE", u, 6.2))
-    shop = math("MULTIPLY",
-                math("MULTIPLY", math("GREATER_THAN", gu, 0.08), math("LESS_THAN", gu, 0.92)),
-                math("MULTIPLY", math("GREATER_THAN", v, 0.4), math("LESS_THAN", v, 3.0)))
-    glass = math("MAXIMUM", win, shop)
-    # window frame (lighter band just around glass)
-    fr_u = math("MULTIPLY", math("GREATER_THAN", fu, 0.24), math("LESS_THAN", fu, 0.76))
-    fr_v = math("MULTIPLY", math("GREATER_THAN", fv, 0.26), math("LESS_THAN", fv, 0.90))
-    frame = math("SUBTRACT", math("MULTIPLY", math("MULTIPLY", fr_u, fr_v), upper), win, clamp=True)
-    plinth = math("LESS_THAN", v, 0.6)
+    def add(self, a, b): return self.op("ADD", a, b)
+    def sub(self, a, b): return self.op("SUBTRACT", a, b)
+    def mul(self, a, b): return self.op("MULTIPLY", a, b)
+    def div(self, a, b): return self.op("DIVIDE", a, b)
+    def gt(self, a, b): return self.op("GREATER_THAN", a, b)
+    def lt(self, a, b): return self.op("LESS_THAN", a, b)
+    def floor(self, a): return self.op("FLOOR", a)
+    def abs(self, a): return self.op("ABSOLUTE", a)
+    def max(self, a, b): return self.op("MAXIMUM", a, b)
+    def min(self, a, b): return self.op("MINIMUM", a, b)
+    def sat(self, a): return self.op("ADD", a, 0.0, clamp=True)
+    def inv(self, a): return self.op("SUBTRACT", 1.0, a, clamp=True)
 
-    noise = nodes.new("ShaderNodeTexNoise")
-    noise.inputs["Scale"].default_value = 0.35
-    noise.inputs["Detail"].default_value = 6
-    links.new(uv.outputs[0], noise.inputs["Vector"])
-    dirt = nodes.new("ShaderNodeMix")
-    dirt.data_type = "RGBA"
-    dirt.blend_type = "MULTIPLY"
-    dirt.inputs[0].default_value = 0.35
-    links.new(col.outputs[0], dirt.inputs[6])
-    links.new(noise.outputs["Color"], dirt.inputs[7])
-    # vertical grime towards the ground
-    grime = math("MULTIPLY", math("SUBTRACT", 1.0, math("DIVIDE", v, 8.0), clamp=True), 0.25)
-    wall = nodes.new("ShaderNodeMix")
-    wall.data_type = "RGBA"
-    wall.blend_type = "MULTIPLY"
-    links.new(grime, wall.inputs[0])
-    links.new(dirt.outputs[2], wall.inputs[6])
-    wall.inputs[7].default_value = (0.55, 0.5, 0.45, 1)
+    def band(self, x, lo, hi):
+        """1 where lo < x < hi."""
+        return self.mul(self.gt(x, lo), self.lt(x, hi))
 
-    def mix(fac, a, bcol):
-        n = nodes.new("ShaderNodeMix")
+    def smooth(self, x, lo, hi):
+        n = self.nodes.new("ShaderNodeMapRange")
+        n.interpolation_type = "SMOOTHSTEP"
+        for i, v in ((0, x), (1, lo), (2, hi)):
+            if isinstance(v, (int, float)):
+                n.inputs[i].default_value = v
+            else:
+                self.links.new(v, n.inputs[i])
+        return n.outputs[0]
+
+    def mix(self, fac, a, b):
+        n = self.nodes.new("ShaderNodeMix")
         n.data_type = "RGBA"
-        links.new(fac, n.inputs[0])
-        if isinstance(a, tuple):
-            n.inputs[6].default_value = a
-        else:
-            links.new(a, n.inputs[6])
-        if isinstance(bcol, tuple):
-            n.inputs[7].default_value = bcol
-        else:
-            links.new(bcol, n.inputs[7])
+        self.links.new(fac, n.inputs[0]) if not isinstance(fac, (int, float)) else None
+        if isinstance(fac, (int, float)):
+            n.inputs[0].default_value = fac
+        for i, v in ((6, a), (7, b)):
+            if isinstance(v, tuple):
+                n.inputs[i].default_value = v if len(v) == 4 else (*v, 1)
+            else:
+                self.links.new(v, n.inputs[i])
         return n.outputs[2]
 
-    c = mix(frame, wall.outputs[2], (0.78, 0.76, 0.72, 1))
-    c = mix(plinth, c, (0.32, 0.30, 0.28, 1))
-    c = mix(glass, c, (0.025, 0.035, 0.045, 1))
-    links.new(c, b.inputs["Base Color"])
-    rough = nodes.new("ShaderNodeMapRange")
-    links.new(glass, rough.inputs[0])
-    rough.inputs[3].default_value = 0.85
-    rough.inputs[4].default_value = 0.06
-    links.new(rough.outputs[0], b.inputs["Roughness"])
+    def mixf(self, fac, a, b):
+        return self.add(a, self.mul(fac, self.sub(b, a)))
+
+
+BAY, STOREY = 3.1, 3.3
+
+
+def facade_material():
+    """Procedural facades in three styles, chosen per building through the colour alpha:
+
+    * 1.0  baroque/historicist: arched windows with stone surrounds, keystones, sills, string
+           courses, corner quoins and an arcaded ground floor
+    * 0.5  classic Basel town house: rectangular windows with green louvred shutters
+    * 0.0  modern: wide plain windows, no ornament
+
+    Windows only appear in bays and storeys that fit completely inside the wall, so walls
+    never cut through a window. Each pane varies in glass tint, reflection and curtains."""
+    m, nodes, links = new_mat("Facade")
+    b = bsdf_of(nodes)
+    g = NodeMath(nodes, links)
+
+    def uvmap(name):
+        n = nodes.new("ShaderNodeUVMap")
+        n.uv_map = name
+        s = nodes.new("ShaderNodeSeparateXYZ")
+        links.new(n.outputs[0], s.inputs[0])
+        return n.outputs[0], s.outputs[0], s.outputs[1]
+
+    uvvec, u, v = uvmap("facade")
+    _, wtop, wbot = uvmap("wall")
+    _, umin, umax = uvmap("wallu")
+    _, qmin, qmax = uvmap("quoin")
+    attr = nodes.new("ShaderNodeVertexColor")
+    attr.layer_name = "bcol"
+    base, style = attr.outputs["Color"], attr.outputs["Alpha"]
+    arched = g.gt(style, 0.75)
+    shutt = g.band(style, 0.25, 0.75)
+    modern = g.lt(style, 0.25)
+    classic = g.inv(modern)
+
+    # ---- cell coordinates
+    ci = g.floor(g.div(u, BAY))
+    lu = g.sub(u, g.mul(ci, BAY))
+    si = g.floor(g.div(v, STOREY))
+    lv = g.sub(v, g.mul(si, STOREY))
+    du = g.abs(g.sub(lu, BAY / 2))
+    fits_u = g.mul(g.gt(g.mul(ci, BAY), g.sub(umin, 0.01)), g.lt(g.mul(g.add(ci, 1), BAY), g.add(umax, 0.01)))
+    fits_v = g.mul(g.lt(g.mul(g.add(si, 1), STOREY), g.add(wtop, 0.15)), g.gt(g.mul(si, STOREY), g.sub(wbot, 0.15)))
+    upper = g.mul(g.mul(fits_u, fits_v), g.gt(v, 3.4))
+
+    # ---- window shapes (metres inside the cell)
+    hw = g.mixf(modern, 0.66, 0.95)         # half width
+    sill = g.mixf(modern, 0.95, 0.8)
+    head = g.mixf(modern, 2.72, 2.75)
+    spring = g.sub(head, hw)                 # arch springing line
+    rect = g.mul(g.lt(du, hw), g.band(lv, sill, head))
+    dist_arch = g.op("SQRT", g.add(g.mul(du, du), g.mul(g.sub(lv, spring), g.sub(lv, spring))))
+    arch_shape = g.max(g.mul(g.lt(du, hw), g.band(lv, sill, spring)),
+                       g.mul(g.lt(dist_arch, hw), g.gt(lv, spring)))
+    win = g.mixf(arched, rect, arch_shape)
+    # stone surround, 14 cm wide
+    sw = 0.14
+    rect_o = g.mul(g.lt(du, g.add(hw, sw)), g.band(lv, g.sub(sill, 0.02), g.add(head, sw)))
+    arch_o = g.max(g.mul(g.lt(du, g.add(hw, sw)), g.band(lv, g.sub(sill, 0.02), spring)),
+                   g.mul(g.lt(dist_arch, g.add(hw, sw)), g.gt(lv, spring)))
+    surround = g.mul(g.sat(g.sub(g.mixf(arched, rect_o, arch_o), win)), classic)
+    keystone = g.mul(arched, g.mul(g.lt(du, 0.14), g.band(lv, g.add(head, -0.05), g.add(head, 0.3))))
+    ledge = g.mul(g.lt(du, g.add(hw, 0.22)), g.band(lv, g.sub(sill, 0.16), sill))
+    # glazing bars: one mullion, one transom
+    transom_v = g.add(sill, g.mul(g.sub(spring, sill), 0.72))
+    bars = g.mul(win, g.max(g.lt(du, 0.035), g.lt(g.abs(g.sub(lv, transom_v)), 0.035)))
+    # shutters
+    sd = g.sub(du, hw)
+    shutter = g.mul(shutt, g.mul(g.band(sd, 0.03, 0.62), g.band(lv, sill, head)))
+    louvre = g.op("FRACT", g.mul(lv, 11.0))
+
+    # ---- ground floor: arcades (arched), shopfronts (others)
+    gi = g.floor(g.div(u, BAY * 2))
+    glu = g.abs(g.sub(g.sub(u, g.mul(gi, BAY * 2)), BAY))
+    gfits = g.mul(g.mul(g.gt(g.mul(gi, BAY * 2), g.sub(umin, 0.01)), g.lt(g.mul(g.add(gi, 1), BAY * 2), g.add(umax, 0.01))),
+                  g.lt(wbot, 0.5))
+    g_spring, g_hw = 2.0, 1.35
+    g_arch = g.max(g.mul(g.lt(glu, g_hw), g.band(v, 0.45, g_spring)),
+                   g.mul(g.lt(g.op("SQRT", g.add(g.mul(glu, glu), g.mul(g.sub(v, g_spring), g.sub(v, g_spring)))), g_hw),
+                         g.gt(v, g_spring)))
+    g_rect = g.mul(g.lt(glu, 2.6), g.band(v, 0.5, 2.9))
+    shop = g.mul(gfits, g.mixf(arched, g_rect, g_arch))
+    shop_frame = g.mul(g.mul(gfits, classic),
+                       g.sat(g.sub(g.mixf(arched,
+                                          g.mul(g.lt(glu, 2.75), g.band(v, 0.45, 3.05)),
+                                          g.max(g.mul(g.lt(glu, g_hw + 0.18), g.band(v, 0.4, g_spring)),
+                                                g.mul(g.lt(g.op("SQRT", g.add(g.mul(glu, glu), g.mul(g.sub(v, g_spring), g.sub(v, g_spring)))), g_hw + 0.18),
+                                                      g.gt(v, g_spring)))), shop)))
+    glass = g.max(g.mul(win, upper), shop)
+    glass = g.mul(glass, g.inv(g.mul(bars, upper)))
+
+    # ---- horizontal ornament and corners
+    course = g.mul(classic, g.mul(g.lt(lv, 0.2), g.gt(v, 3.2)))
+    cornice = g.mul(classic, g.band(v, g.sub(wtop, 0.7), g.add(wtop, 0.01)))
+    plinth = g.lt(v, 0.65)
+    to_edge = g.min(g.sub(u, qmin), g.sub(qmax, u))
+    quoin_w = g.mixf(g.lt(g.op("FRACT", g.div(v, 0.9)), 0.5), 0.38, 0.6)
+    quoin = g.mul(g.mul(arched, g.lt(to_edge, quoin_w)), g.lt(g.op("FRACT", g.div(v, 0.45)), 0.92))
+    stone = g.max(g.max(g.mul(g.max(surround, g.max(keystone, ledge)), upper), shop_frame),
+                  g.max(g.max(course, cornice), quoin))
+
+    # ---- per-pane variation
+    cell = nodes.new("ShaderNodeCombineXYZ")
+    links.new(ci, cell.inputs[0])
+    links.new(si, cell.inputs[1])
+    hashn = nodes.new("ShaderNodeTexWhiteNoise")
+    hashn.noise_dimensions = "4D"
+    links.new(cell.outputs[0], hashn.inputs["Vector"])
+    sepb = nodes.new("ShaderNodeSeparateColor")
+    links.new(base, sepb.inputs[0])
+    links.new(g.mul(sepb.outputs[0], 97.0), hashn.inputs["W"])
+    rnd = hashn.outputs["Value"]
+    rnd2 = g.op("FRACT", g.mul(rnd, 13.7))
+    curtain = g.gt(rnd, 0.72)
+    lit = g.gt(rnd2, 0.93)
+    glass_col = g.mix(curtain, g.mix(rnd2, (0.018, 0.024, 0.03), (0.04, 0.05, 0.06)), (0.42, 0.38, 0.32))
+    glass_col = g.mix(g.mul(lit, g.inv(curtain)), glass_col, (0.25, 0.2, 0.14))
+    # lintel shadow at the top of each opening
+    shadow = g.smooth(g.sub(head, lv), 0.0, 0.35)
+
+    # ---- wall: plaster with dirt streaks below windows and grime near the ground
+    tc = nodes.new("ShaderNodeTexCoord")
+    fine = nodes.new("ShaderNodeTexNoise")
+    fine.inputs["Scale"].default_value = 3.5
+    fine.inputs["Detail"].default_value = 10
+    links.new(uvvec, fine.inputs["Vector"])
+    streak_vec = nodes.new("ShaderNodeCombineXYZ")
+    links.new(g.mul(u, 2.2), streak_vec.inputs[0])
+    links.new(g.mul(v, 0.12), streak_vec.inputs[1])
+    links.new(sepb.outputs[1], streak_vec.inputs[2])
+    streak = nodes.new("ShaderNodeTexNoise")
+    streak.inputs["Scale"].default_value = 1.0
+    streak.inputs["Detail"].default_value = 4
+    links.new(streak_vec.outputs[0], streak.inputs["Vector"])
+    under_win = g.mul(g.mul(g.lt(du, hw), g.lt(lv, sill)), upper)
+    dirt = g.add(g.mul(g.smooth(streak.outputs["Fac"], 0.45, 0.75), 0.18), g.mul(under_win, 0.08))
+    grime = g.mul(g.inv(g.div(v, 7.0)), 0.22)
+    wall = g.mix(g.add(dirt, grime), base, (0.16, 0.15, 0.13))
+    grain = nodes.new("ShaderNodeMix")
+    grain.data_type = "RGBA"
+    grain.blend_type = "MULTIPLY"
+    grain.inputs[0].default_value = 1.0
+    links.new(wall, grain.inputs[6])
+    links.new(g.mix(fine.outputs["Fac"], (0.84, 0.83, 0.82), (1.0, 1.0, 1.0)), grain.inputs[7])
+    wall = grain.outputs[2]
+    # Basel trim: red sandstone on light plaster, light limestone on darker walls
+    bw = nodes.new("ShaderNodeRGBToBW")
+    links.new(base, bw.inputs[0])
+    stone_col = g.mix(g.gt(bw.outputs[0], 0.33), (0.66, 0.6, 0.5), (0.36, 0.15, 0.11))
+    stone_col = g.mix(0.12, stone_col, base)
+    shutter_col = g.mix(g.smooth(louvre, 0.4, 0.6), (0.05, 0.13, 0.07), (0.08, 0.2, 0.1))
+    frame_col = (0.82, 0.8, 0.76)
+
+    col = g.mix(stone, wall, stone_col)
+    col = g.mix(shutter, col, shutter_col)
+    col = g.mix(g.mul(plinth, g.inv(shop)), col, (0.22, 0.21, 0.2))
+    col = g.mix(g.mul(bars, upper), col, frame_col)
+    col = g.mix(glass, col, g.mix(g.mul(shadow, 0.6), glass_col, (0.005, 0.005, 0.006)))
+    links.new(col, b.inputs["Base Color"])
+    rough = g.mixf(glass, g.mixf(stone, 0.88, 0.75), g.mixf(curtain, 0.05, 0.6))
+    links.new(rough, b.inputs["Roughness"])
     spec = b.inputs.get("Specular IOR Level")
     if spec:
-        links.new(math("ADD", math("MULTIPLY", glass, 0.5), 0.3), spec)
+        links.new(g.mixf(glass, 0.3, 0.9), spec)
+    # relief: glass recessed, stone proud, louvres ridged, fine plaster grain
+    height = g.add(g.add(g.mul(stone, 0.6), g.mul(g.inv(glass), 0.4)),
+                   g.add(g.mul(shutter, g.mul(louvre, 0.15)), g.mul(fine.outputs["Fac"], 0.03)))
     bump = nodes.new("ShaderNodeBump")
-    bump.inputs["Strength"].default_value = 0.6
-    bump.inputs["Distance"].default_value = 0.15
-    links.new(math("SUBTRACT", 1.0, math("MAXIMUM", glass, math("MULTIPLY", frame, 0.4))), bump.inputs["Height"])
+    bump.inputs["Strength"].default_value = 0.85
+    bump.inputs["Distance"].default_value = 0.12
+    links.new(height, bump.inputs["Height"])
     links.new(bump.outputs[0], b.inputs["Normal"])
     return m
 
@@ -334,7 +466,35 @@ def build_terrain(img):
     fv = faces.ravel()
     uv = np.stack([(gx.ravel() - X0) / (X1 - X0), (gy.ravel() - Y0) / (Y1 - Y0)], -1)[fv]
     me = build_mesh("Terrain", verts, fv, np.full(len(faces), 4), uvs={"ortho": uv})
-    me.materials.append(ortho_material("Ground", img, rough=0.85))
+    ground = ortho_material("Ground", img, rough=0.85)
+    gn, gl = ground.node_tree.nodes, ground.node_tree.links
+    gb = bsdf_of(gn)
+    tc = gn.new("ShaderNodeTexCoord")
+    grain = gn.new("ShaderNodeTexNoise")
+    grain.inputs["Scale"].default_value = 9.0
+    grain.inputs["Detail"].default_value = 12
+    gl.new(tc.outputs["Object"], grain.inputs["Vector"])
+    vor = gn.new("ShaderNodeTexVoronoi")
+    vor.inputs["Scale"].default_value = 40.0
+    gl.new(tc.outputs["Object"], vor.inputs["Vector"])
+    mulc = gn.new("ShaderNodeMix")
+    mulc.data_type = "RGBA"
+    mulc.blend_type = "MULTIPLY"
+    mulc.inputs[0].default_value = 0.35
+    base_link = gb.inputs["Base Color"].links[0]
+    gl.new(base_link.from_socket, mulc.inputs[6])
+    gl.new(grain.outputs["Color"], mulc.inputs[7])
+    gl.new(mulc.outputs[2], gb.inputs["Base Color"])
+    gbump = gn.new("ShaderNodeBump")
+    gbump.inputs["Strength"].default_value = 0.25
+    gbump.inputs["Distance"].default_value = 0.01
+    hsum = gn.new("ShaderNodeMath")
+    hsum.operation = "ADD"
+    gl.new(grain.outputs["Fac"], hsum.inputs[0])
+    gl.new(vor.outputs["Distance"], hsum.inputs[1])
+    gl.new(hsum.outputs[0], gbump.inputs["Height"])
+    gl.new(gbump.outputs[0], gb.inputs["Normal"])
+    me.materials.append(ground)
     obj = link(bpy.data.objects.new("Terrain", me))
 
     # Rhine water surface: one quad per water cell, merged into a flat plane.
@@ -408,18 +568,42 @@ def load_buildings():
 
 
 def build_buildings(blds, img):
-    verts, fidx, fsize, mat, uv_o, uv_f, uv_w, cols = [], [], [], [], [], [], [], []
+    verts, fidx, fsize, mat, uv_o, uv_f, uv_w, uv_u, uv_q, cols = [], [], [], [], [], [], [], [], [], []
     n = 0
     for bi, (_id, attrs, faces) in enumerate(blds):
         zmin = min(p[2] for _, f in faces for p in f)
         rng = random.Random(_id)
         c = PALETTE[rng.randrange(len(PALETTE))]
-        c = tuple(min(1, max(0, ch * 0.72 * rng.uniform(0.88, 1.08))) for ch in c) + (1.0,)
-        uoff = rng.uniform(0, 3.1)
+        height = max(p[2] for _, f in faces for p in f) - zmin
+        # facade style in alpha: 1 arched/historicist, 0.5 shuttered town house, 0 modern
+        if attrs.get("OBJEKTART") == "Hochhaus" or height > 30:
+            style = 0.0
+        else:
+            style = rng.choices((1.0, 0.5, 0.0), weights=(0.4, 0.4, 0.2))[0]
+        c = tuple(min(1, max(0, ch * 0.72 * rng.uniform(0.88, 1.08))) for ch in c) + (style,)
+        uoff = 0.0
         cx = sum(p[0] for _, f in faces for p in f) / sum(len(f) for _, f in faces)
         cy = sum(p[1] for _, f in faces for p in f) / sum(len(f) for _, f in faces)
         if math.dist((cx, cy), SBB_ENTRANCE) < 90 and attrs.get("OBJEKTART") != "Hochhaus":
-            c = (0.50, 0.37, 0.25, 1.0)   # Basel SBB: warm sandstone
+            c = (0.50, 0.37, 0.25, 1.0)   # Basel SBB: warm sandstone, arched windows
+        # wall directions by end point, to tell real building corners from polygon splits
+        ends = {}
+        for kind, pts in faces:
+            if kind != "W":
+                continue
+            ex, ey = max(((pts[(i + 1) % len(pts)][0] - pts[i][0], pts[(i + 1) % len(pts)][1] - pts[i][1])
+                          for i in range(len(pts))), key=lambda e: e[0] ** 2 + e[1] ** 2)
+            ang = math.atan2(ey, ex) % math.pi
+            for p in pts:
+                ends.setdefault((round(p[0], 1), round(p[1], 1)), []).append(ang)
+
+        def is_corner(p, ang):
+            for a in ends.get((round(p[0], 1), round(p[1], 1)), ()):
+                d = abs(a - ang) % math.pi
+                if min(d, math.pi - d) > math.radians(25):
+                    return True
+            return False
+
         for kind, pts in faces:
             if kind == "G":
                 continue
@@ -434,11 +618,22 @@ def build_buildings(blds, img):
             ln = math.hypot(dx, dy) or 1.0
             dx, dy = dx / ln, dy / ln
             p0 = pts[0]
+            us = [(p[0] - p0[0]) * dx + (p[1] - p0[1]) * dy for p in pts]
+            umin_, umax_ = min(us), max(us)
+            ang = math.atan2(dy, dx) % math.pi
+            pmin, pmax = pts[us.index(umin_)], pts[us.index(umax_)]
+            q_lo = umin_ if is_corner(pmin, ang) else umin_ - 1000.0
+            q_hi = umax_ if is_corner(pmax, ang) else umax_ + 1000.0
+            # start the window grid so the bays are centred on the wall
+            span = umax_ - umin_
+            uoff = -umin_ - (span - math.floor(span / BAY) * BAY) / 2
             zs_sorted = sorted((p[2] for p in pts), reverse=True)
             wtop = zs_sorted[1] - zmin          # eave height: a gable's single peak gets no windows
             wbot = min(p[2] for p in pts) - zmin
             for p in pts:
                 uv_w.append((wtop, wbot))
+                uv_u.append((umin_ + uoff, umax_ + uoff))
+                uv_q.append((q_lo + uoff, q_hi + uoff))
                 verts.append(L(*p))
                 uv_o.append(ortho_uv(p[0], p[1]))
                 uv_f.append(((p[0] - p0[0]) * dx + (p[1] - p0[1]) * dy + uoff, p[2] - zmin))
@@ -448,7 +643,7 @@ def build_buildings(blds, img):
             fsize.append(k)
             mat.append(0 if kind == "R" else 1)
     me = build_mesh("Buildings", verts, fidx, fsize,
-                    uvs={"ortho": uv_o, "facade": uv_f, "wall": uv_w}, mat_idx=mat, colors=cols)
+                    uvs={"ortho": uv_o, "facade": uv_f, "wall": uv_w, "wallu": uv_u, "quoin": uv_q}, mat_idx=mat, colors=cols)
     me.materials.append(roof_material(img))
     me.materials.append(facade_material())
     obj = link(bpy.data.objects.new("Buildings", me))
@@ -806,6 +1001,260 @@ def build_station(blds):
     return (fx, fy, fz, nx, ny, ztop)
 
 
+# ---------------------------------------------------------------- walking man
+MAN_HEIGHT = 1.78
+CLOTHES = {               # linear RGB, alpha 1 marks skin (subsurface)
+    "jacket": (0.022, 0.028, 0.040, 0.0),
+    "jeans": (0.030, 0.045, 0.085, 0.0),
+    "shoes": (0.018, 0.012, 0.010, 0.0),
+    "skin": (0.52, 0.32, 0.23, 1.0),
+    "hair": (0.030, 0.018, 0.010, 0.0),
+}
+
+
+def _foot_track(mesh_obj, group, frames):
+    gi = mesh_obj.vertex_groups[group].index
+    ids = [v.index for v in mesh_obj.data.vertices
+           if v.groups and max(v.groups, key=lambda g: g.weight).group == gi]
+    out = []
+    for f in frames:
+        bpy.context.scene.frame_set(f)
+        ev = mesh_obj.evaluated_get(bpy.context.evaluated_depsgraph_get())
+        m = ev.to_mesh()
+        mw = mesh_obj.matrix_world
+        pts = [mw @ m.vertices[i].co for i in ids]
+        out.append((sum(p.y for p in pts) / len(pts), min(p.z for p in pts)))
+        ev.to_mesh_clear()
+    return out
+
+
+def build_walker(pos_xy, heading_deg):
+    """Import the CesiumMan rig (CC BY 4.0, Cesium/Khronos), dress him, and set up walking."""
+    before = set(bpy.data.objects)
+    bpy.ops.import_scene.gltf(filepath=os.path.join(DATA, "man", "CesiumMan.glb"))
+    new = [o for o in bpy.data.objects if o not in before]
+    for o in new:
+        if o.type == "MESH" and o.parent is None:      # stray icosphere in the sample file
+            bpy.data.objects.remove(o)
+    root = next(o for o in bpy.data.objects if o.name.startswith("Z_UP"))
+    root.name = "Walker"
+    arm = next(o for o in root.children if o.type == "ARMATURE")
+    body = next(o for o in arm.children if o.type == "MESH")
+    body.name = "WalkerBody"
+    action = arm.animation_data.action
+    c0, c1 = (float(x) for x in action.frame_range)
+
+    # gait: speed of the planted foot gives frames per metre (no foot sliding), the frame
+    # where both feet are closest together is the standing pose
+    frames = list(range(int(c0), int(c1)))
+    rt = _foot_track(body, "leg_joint_R_5", frames)
+    lt = _foot_track(body, "leg_joint_L_5", frames)
+    zmin = min(z for _, z in rt)
+    stance = [(f, y) for f, (y, z) in zip(frames, rt) if z < zmin + 0.02]
+    slopes = [(y2 - y1) / (f2 - f1) for (f1, y1), (f2, y2) in zip(stance, stance[1:]) if f2 - f1 == 1]
+    units_per_frame = abs(sum(slopes) / len(slopes))
+    idle = min(frames, key=lambda f: abs(rt[f - frames[0]][0] - lt[f - frames[0]][0]))
+    bpy.context.scene.frame_set(idle)
+    ev = body.evaluated_get(bpy.context.evaluated_depsgraph_get())
+    m = ev.to_mesh()
+    zs = [(body.matrix_world @ v.co).z for v in m.vertices]
+    h0, z0 = max(zs) - min(zs), min(zs)
+    ev.to_mesh_clear()
+    s = MAN_HEIGHT / h0
+    root.scale = (s, s, s)
+    root["frames_per_m"] = 1.0 / (units_per_frame * s)
+    root["cycle"] = (c0, c1)
+    root["idle_frame"] = float(idle)
+    print(f"walker: scale {s:.3f}, {root['frames_per_m']:.1f} frames/m, idle frame {idle}")
+
+    # clothes by skinning weights (rest pose): hands and head are skin, feet are shoes
+    me = body.data
+    names = {g.index: g.name for g in body.vertex_groups}
+    arm_groups = [n for n in names.values() if "arm_joint" in n]
+
+    bpy.context.view_layer.update()
+    mw = body.matrix_world
+    rest = [mw @ v.co for v in me.vertices]          # rest pose in world metres, forward is -Y
+
+    def centroid_z(gname):
+        gi = body.vertex_groups[gname].index
+        zz = [rest[v.index].z for v in me.vertices
+              if v.groups and max(v.groups, key=lambda g: g.weight).group == gi]
+        return sum(zz) / max(1, len(zz))
+    hands = {min((n for n in arm_groups if ("_L_" in n) == side), key=centroid_z) for side in (True, False)}
+    top = max(p.z for p in rest)
+    head_y = sum(p.y for p in rest if p.z > top - 0.25) / max(1, sum(1 for p in rest if p.z > top - 0.25))
+    colors = []
+    for poly in me.polygons:
+        for li in poly.loop_indices:
+            v = me.vertices[me.loops[li].vertex_index]
+            gname = names[max(v.groups, key=lambda g: g.weight).group] if v.groups else ""
+            if gname in hands or gname == "Skeleton_neck_joint_1":
+                c = CLOTHES["skin"]
+            elif gname == "Skeleton_neck_joint_2":
+                p = rest[v.index]
+                back = p.y > head_y + 0.02          # forward is -Y
+                c = CLOTHES["hair"] if (p.z > top - 0.06 or (back and p.z > top - 0.22)) else CLOTHES["skin"]
+            elif "leg_joint" in gname:
+                c = CLOTHES["shoes"] if gname.endswith("_5") else CLOTHES["jeans"]
+            else:
+                c = CLOTHES["jacket"]
+            colors.append(c)
+    attr = me.color_attributes.new("clothes", "FLOAT_COLOR", "CORNER")
+    attr.data.foreach_set("color", np.asarray(colors, np.float32).ravel())
+    mat, nodes, links = new_mat("WalkerClothes")
+    b = bsdf_of(nodes)
+    ca = nodes.new("ShaderNodeVertexColor")
+    ca.layer_name = "clothes"
+    links.new(ca.outputs["Color"], b.inputs["Base Color"])
+    rough = nodes.new("ShaderNodeMapRange")
+    links.new(ca.outputs["Alpha"], rough.inputs[0])
+    rough.inputs[3].default_value = 0.85
+    rough.inputs[4].default_value = 0.5
+    links.new(rough.outputs[0], b.inputs["Roughness"])
+    if "Subsurface Weight" in b.inputs:
+        links.new(ca.outputs["Alpha"], b.inputs["Subsurface Weight"])
+        b.inputs["Subsurface Radius"].default_value = (0.012, 0.005, 0.003)
+    if "Sheen Weight" in b.inputs:
+        b.inputs["Sheen Weight"].default_value = 0.4
+    weave = nodes.new("ShaderNodeTexNoise")
+    weave.inputs["Scale"].default_value = 400
+    bump = nodes.new("ShaderNodeBump")
+    bump.inputs["Strength"].default_value = 0.08
+    links.new(weave.outputs["Fac"], bump.inputs["Height"])
+    links.new(bump.outputs[0], b.inputs["Normal"])
+    me.materials.clear()
+    me.materials.append(mat)
+    me.polygons.foreach_set("use_smooth", [True] * len(me.polygons))
+    sub = body.modifiers.new("Smooth", "SUBSURF")
+    sub.levels, sub.render_levels = 1, 2
+    bpy.context.view_layer.update()
+    center, hh = strip_head(body)
+    bpy.context.view_layer.update()
+    ev = body.evaluated_get(bpy.context.evaluated_depsgraph_get())
+    m_ = ev.to_mesh()
+    shoulders = max((body.matrix_world @ v.co).z for v in m_.vertices)
+    ev.to_mesh_clear()
+    head_h = 0.235
+    center.z = shoulders + 0.035 + head_h / 2       # chin above the collar, neck reaches into it
+    build_head(arm, body, center, head_h)
+
+    gz = dem_z(*pos_xy)
+    root.location = L(pos_xy[0], pos_xy[1], gz)
+    root.rotation_euler = (0, 0, math.pi - math.radians(heading_deg))
+    bpy.context.scene.frame_set(idle)
+
+    # follow camera, placed the way the controller places it
+    h = math.radians(heading_deg)
+    fwd = mathutils_vec((math.sin(h), math.cos(h), 0))
+    cam_data = bpy.data.cameras.new("Cam_Follow")
+    cam_data.lens = 30
+    cam_data.clip_start = 0.1
+    cam_data.clip_end = 20000
+    cam = link(bpy.data.objects.new("Cam_Follow", cam_data))
+    target = root.location + mathutils_vec((0, 0, 1.55))
+    cam.location = root.location - fwd * 5.5 + mathutils_vec((0, 0, 2.3))
+    cam.rotation_euler = (target - cam.location).to_track_quat("-Z", "Y").to_euler()
+
+    # embed the keyboard controller; it registers itself when the file is opened
+    txt = bpy.data.texts.load(os.path.join(os.path.dirname(os.path.abspath(__file__)), "walk_controller.py"))
+    txt.use_module = True
+    txt.use_fake_user = True
+    return root, cam
+
+
+def build_head(arm, body, center, height):
+    """A modelled head (skull, jaw, nose, ears, eyes, hair) bone-parented to the neck.
+
+    Built in the figure's rest frame, where he faces -Y."""
+    import bmesh
+    import mathutils
+    s = height / 0.23
+    bm = bmesh.new()
+    skin_i, hair_i, eye_i = 0, 1, 2
+
+    def blob(loc, scale, mat, segs=24, rings=14, keep=None):
+        m = mathutils.Matrix.LocRotScale(mathutils.Vector(loc) * s, None, mathutils.Vector(scale) * s)
+        res = bmesh.ops.create_uvsphere(bm, u_segments=segs, v_segments=rings, radius=1.0, matrix=m)
+        verts = res["verts"]
+        if keep is not None:
+            kill = [v for v in verts if not keep((v.co / s))]
+            bmesh.ops.delete(bm, geom=kill, context="VERTS")
+            verts = [v for v in verts if v.is_valid]
+        faces = {f for v in verts for f in v.link_faces}
+        for f in faces:
+            f.material_index = mat
+            f.smooth = True
+
+    blob((0, 0, 0.01), (0.076, 0.094, 0.112), skin_i, 32, 18)              # skull
+    blob((0, -0.022, -0.055), (0.062, 0.068, 0.062), skin_i)               # jaw and cheeks
+    blob((0, -0.098, -0.008), (0.012, 0.018, 0.026), skin_i, 12, 8)        # nose
+    blob((0, 0.012, -0.13), (0.046, 0.05, 0.085), skin_i, 16, 10)          # neck
+    for x in (-0.077, 0.077):
+        blob((x, 0.004, -0.004), (0.012, 0.024, 0.032), skin_i, 12, 8)     # ears
+        blob((x * 0.42, -0.082, 0.022), (0.011, 0.006, 0.008), eye_i, 10, 6)  # eyes
+    # hair cap: a slightly larger shell kept only on top and at the back
+    blob((0, 0.004, 0.018), (0.081, 0.1, 0.116), hair_i, 32, 18,
+         keep=lambda c: c.z > 0.03 + 0.25 * max(0.0, -c.y) or (c.y > 0.02 and c.z > -0.05))
+    me = bpy.data.meshes.new("WalkerHead")
+    bm.to_mesh(me)
+    bm.free()
+    skin = simple_mat("WalkerSkin", (0.52, 0.32, 0.23), 0.5)
+    sb = bsdf_of(skin.node_tree.nodes)
+    if "Subsurface Weight" in sb.inputs:
+        sb.inputs["Subsurface Weight"].default_value = 1.0
+        sb.inputs["Subsurface Radius"].default_value = (0.012, 0.005, 0.003)
+    hair = simple_mat("WalkerHair", (0.025, 0.015, 0.009), 0.55)
+    hn, hl = hair.node_tree.nodes, hair.node_tree.links
+    wave = hn.new("ShaderNodeTexWave")
+    wave.inputs["Scale"].default_value = 60
+    wave.inputs["Distortion"].default_value = 6
+    hb = hn.new("ShaderNodeBump")
+    hb.inputs["Strength"].default_value = 0.4
+    hl.new(wave.outputs["Fac"], hb.inputs["Height"])
+    hl.new(hb.outputs[0], bsdf_of(hn).inputs["Normal"])
+    eye = simple_mat("WalkerEyes", (0.02, 0.015, 0.01), 0.1)
+    for m_ in (skin, hair, eye):
+        me.materials.append(m_)
+    head = link(bpy.data.objects.new("WalkerHead", me))
+    head.location = center
+    bpy.context.view_layer.update()
+    mw = head.matrix_world.copy()
+    head.parent = arm
+    head.parent_type = "BONE"
+    head.parent_bone = "Skeleton_neck_joint_2"
+    bpy.context.view_layer.update()
+    head.matrix_world = mw
+    return head
+
+
+def strip_head(body):
+    """Remove the original disc-shaped head; returns its posed centre and height."""
+    import bmesh
+    gi = body.vertex_groups["Skeleton_neck_joint_2"].index
+    dg = bpy.context.evaluated_depsgraph_get()
+    ev = body.evaluated_get(dg)
+    m = ev.to_mesh()
+    ids = [v.index for v in body.data.vertices
+           if v.groups and max(v.groups, key=lambda g: g.weight).group == gi]
+    pts = [body.matrix_world @ m.vertices[i].co for i in ids]
+    ev.to_mesh_clear()
+    zs = [p.z for p in pts]
+    center = sum(pts, pts[0] * 0) / len(pts)
+    bm = bmesh.new()
+    bm.from_mesh(body.data)
+    bm.verts.ensure_lookup_table()
+    bmesh.ops.delete(bm, geom=[bm.verts[i] for i in ids], context="VERTS")
+    bm.to_mesh(body.data)
+    bm.free()
+    return center, max(zs) - min(zs)
+
+
+def mathutils_vec(t):
+    import mathutils
+    return mathutils.Vector(t)
+
+
 # ---------------------------------------------------------------- world, cameras, render
 def setup_world(sun_elev_deg=32.0, sun_azim_deg=235.0):
     sc = bpy.context.scene
@@ -953,6 +1402,11 @@ def main():
     print("trees", build_trees())
     st = build_station(blds)
     setup_world()
+    walker_cam = None
+    if st and os.path.exists(os.path.join(DATA, "man", "CesiumMan.glb")):
+        fx, fy, fz, nx, ny, ztop = st
+        # on Centralbahnplatz, facing the station entrance
+        _, walker_cam = build_walker((fx + nx * 30, fy + ny * 30), math.degrees(math.atan2(-nx, -ny)))
 
     # Oblique "3D map" views: target point, heading (deg from north), tilt from vertical, range (m)
     cams = []
@@ -970,9 +1424,12 @@ def main():
         cams.append(("05_sbb_clock", clear_view_camera("Cam_Clock", (fx + nx * 0.5, fy + ny * 0.5, fz + 14), look)))
         cams.append(("06_sbb_tracks", map_camera("Cam_Tracks", (fx - 60, fy - 170, fz), look + 35, 50, 1000, 30)))
 
+    if walker_cam is not None:
+        cams.append(("08_walker", walker_cam))
     sc = bpy.context.scene
     sc.camera = cams[0][1]
-    sc.frame_set(1)
+    walker = bpy.data.objects.get("Walker")
+    sc.frame_set(int(walker["idle_frame"]) if walker else 1)
     bpy.ops.file.pack_all()   # self-contained .blend: aerial photos and logo travel with it
     bpy.ops.wm.save_as_mainfile(filepath=os.path.join(OUT, "basel_stadt.blend"), compress=True)
     only = os.environ.get("RENDER_ONLY")
@@ -981,6 +1438,8 @@ def main():
     for key, cam in cams:
         if only and only not in key:
             continue
+        if key == "08_walker" and walker:
+            sc.frame_set(int(walker["idle_frame"]) + 10)    # mid-stride
         render(cam, os.path.join(OUT, f"{key}.png"))
 
 
