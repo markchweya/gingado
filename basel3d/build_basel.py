@@ -36,6 +36,8 @@ DEM_RES = 2.0
 # on Centralbahnplatz (OSM entrance=main nodes), converted to LV95.
 SBB_BBOX = (2611235, 2611529, 1266245, 1266412)
 SBB_ENTRANCE = (2611382, 1266344)
+RATHAUS = (2611268, 1267516)          # Rathaus Basel (OSM relation centroid), faces Marktplatz
+MARKTPLATZ = (2611214, 1267504)
 
 random.seed(7)
 
@@ -372,10 +374,49 @@ def facade_material():
     shutter_col = g.mix(g.smooth(louvre, 0.4, 0.6), (0.05, 0.13, 0.07), (0.08, 0.2, 0.1))
     frame_col = (0.82, 0.8, 0.76)
 
+    # photographed plaster and sandstone: luminance and relief only, so each building keeps its tint
+    def lum_mul(colour, tex_name, scale, mean):
+        t = pbr_nodes(nodes, links, tex_name, uvvec, scale)
+        if "color" not in t:
+            return colour, None
+        bwn = nodes.new("ShaderNodeRGBToBW")
+        links.new(t["color"], bwn.inputs[0])
+        f = g.div(bwn.outputs[0], mean)
+        mx = nodes.new("ShaderNodeMix")
+        mx.data_type = "RGBA"
+        mx.blend_type = "MULTIPLY"
+        mx.inputs[0].default_value = 1.0
+        links.new(colour, mx.inputs[6])
+        cmb = nodes.new("ShaderNodeCombineColor")
+        for i in range(3):
+            links.new(f, cmb.inputs[i])
+        links.new(cmb.outputs[0], mx.inputs[7])
+        return mx.outputs[2], t.get("normal")
+    wall, plaster_n = lum_mul(wall, "plaster", 3.0, 0.45)
+    stone_col, _ = lum_mul(stone_col, "sandstone", 1.6, 0.42)
+
+    # giant arched window (style 0.9): Basel SBB's central pavilion
+    giant = g.band(style, 0.85, 0.95)
+    ucen = g.mul(g.add(umin, umax), 0.5)
+    hwg = g.max(g.sub(g.mul(g.sub(umax, umin), 0.5), 1.4), 0.5)
+    gtop = g.sub(wtop, 5.6)
+    gspring = g.sub(gtop, hwg)
+    gbot = g.add(wbot, 0.9)
+    gdu = g.abs(g.sub(u, ucen))
+    gd = g.op("SQRT", g.add(g.mul(gdu, gdu), g.mul(g.sub(v, gspring), g.sub(v, gspring))))
+    gwin = g.mul(giant, g.max(g.mul(g.lt(gdu, hwg), g.band(v, gbot, gspring)), g.mul(g.lt(gd, hwg), g.gt(v, gspring))))
+    gout = g.max(g.mul(g.lt(gdu, g.add(hwg, 0.5)), g.band(v, g.sub(gbot, 0.35), gspring)),
+                 g.mul(g.lt(gd, g.add(hwg, 0.5)), g.gt(v, gspring)))
+    gsur = g.mul(giant, g.sat(g.sub(gout, gwin)))
+    ggrid = g.mul(gwin, g.max(g.lt(g.op("FRACT", g.add(g.div(g.sub(u, ucen), 1.25), 0.5)), 0.07),
+                              g.lt(g.op("FRACT", g.div(g.sub(v, gbot), 1.6)), 0.06)))
+    glass = g.max(g.mul(glass, g.inv(giant)), g.sat(g.sub(gwin, ggrid)))
+    stone = g.max(g.mul(stone, g.inv(giant)), g.max(gsur, g.mul(giant, cornice)))
     col = g.mix(stone, wall, stone_col)
     col = g.mix(shutter, col, shutter_col)
     col = g.mix(g.mul(plinth, g.inv(shop)), col, (0.22, 0.21, 0.2))
-    col = g.mix(g.mul(bars, upper), col, frame_col)
+    col = g.mix(g.mul(g.mul(bars, upper), g.inv(giant)), col, frame_col)
+    col = g.mix(ggrid, col, (0.03, 0.035, 0.04))
     col = g.mix(glass, col, g.mix(g.mul(shadow, 0.6), glass_col, (0.005, 0.005, 0.006)))
     links.new(col, b.inputs["Base Color"])
     rough = g.mixf(glass, g.mixf(stone, 0.88, 0.75), g.mixf(curtain, 0.05, 0.6))
@@ -390,6 +431,8 @@ def facade_material():
     bump.inputs["Strength"].default_value = 0.85
     bump.inputs["Distance"].default_value = 0.12
     links.new(height, bump.inputs["Height"])
+    if plaster_n is not None:
+        links.new(plaster_n, bump.inputs["Normal"])
     links.new(bump.outputs[0], b.inputs["Normal"])
     return m
 
@@ -494,6 +537,25 @@ def build_terrain(img):
     gl.new(vor.outputs["Distance"], hsum.inputs[1])
     gl.new(hsum.outputs[0], gbump.inputs["Height"])
     gl.new(gbump.outputs[0], gb.inputs["Normal"])
+    at = pbr_nodes(gn, gl, "asphalt", tc.outputs["Object"], 4.0)
+    if "color" in at:
+        abw = gn.new("ShaderNodeRGBToBW")
+        gl.new(at["color"], abw.inputs[0])
+        anorm = gn.new("ShaderNodeMath")
+        anorm.operation = "DIVIDE"
+        gl.new(abw.outputs[0], anorm.inputs[0])
+        anorm.inputs[1].default_value = 0.1
+        acmb = gn.new("ShaderNodeCombineColor")
+        for i in range(3):
+            gl.new(anorm.outputs[0], acmb.inputs[i])
+        amul = gn.new("ShaderNodeMix")
+        amul.data_type = "RGBA"
+        amul.blend_type = "MULTIPLY"
+        amul.inputs[0].default_value = 0.6
+        gl.new(mulc.outputs[2], amul.inputs[6])
+        gl.new(acmb.outputs[0], amul.inputs[7])
+        gl.new(amul.outputs[2], gb.inputs["Base Color"])
+        gl.new(at["normal"], gbump.inputs["Normal"])
     me.materials.append(ground)
     obj = link(bpy.data.objects.new("Terrain", me))
 
@@ -586,16 +648,106 @@ def build_buildings(blds, img):
         cy = sum(p[1] for _, f in faces for p in f) / sum(len(f) for _, f in faces)
         if math.dist((cx, cy), SBB_ENTRANCE) < 90 and attrs.get("OBJEKTART") != "Hochhaus":
             c = (0.50, 0.37, 0.25, 1.0)   # Basel SBB: warm sandstone, arched windows
-        # wall directions by end point, to tell real building corners from polygon splits
+        if math.dist((cx, cy), RATHAUS) < 22:
+            c = (0.36, 0.055, 0.035, 1.0)  # Rathaus: the red-painted town hall on Marktplatz
+        # Walls arrive split into triangles and strips. Group the faces of one wall plane so
+        # they share one window grid, eave and extent; take directions from the plane normal
+        # (a triangle's longest edge is often a diagonal).
+        def wall_frame(pts):
+            nx = ny = 0.0
+            k = len(pts)
+            for i in range(k):
+                x1, y1, z1 = pts[i]
+                x2, y2, z2 = pts[(i + 1) % k]
+                nx += (y1 - y2) * (z1 + z2)
+                ny += (z1 - z2) * (x1 + x2)
+            ln = math.hypot(nx, ny)
+            if ln < 1e-9:
+                return None
+            nx, ny = nx / ln, ny / ln
+            return (-ny, nx), (nx, ny)
+
+        groups = {}
+        gkeys = {}
+        frames = [wall_frame(pts) if kind == "W" else None for kind, pts in faces]
+
+        def area(pts):
+            ax = ay = az = 0.0
+            for i in range(len(pts)):
+                x1, y1, z1 = pts[i]
+                x2, y2, z2 = pts[(i + 1) % len(pts)]
+                ax += y1 * z2 - z1 * y2
+                ay += z1 * x2 - x1 * z2
+                az += x1 * y2 - y1 * x2
+            return math.sqrt(ax * ax + ay * ay + az * az) / 2
+
+        order = sorted((fi for fi, fr in enumerate(frames) if fr is not None),
+                       key=lambda fi: -area(faces[fi][1]))
+        for fi in order:
+            pts = faces[fi][1]
+            (dx, dy), (nx, ny) = frames[fi]
+            big = area(pts) > 2.0
+            key = None
+            for gk, (gnx, gny, goff) in gkeys.items():
+                facing = nx * gnx + ny * gny
+                if facing < (0.97 if big else 0.6):
+                    continue
+                if all(abs(p[0] * gnx + p[1] * gny - goff) < 0.5 for p in pts):
+                    key = gk
+                    break
+            if key is None:
+                key = len(gkeys)
+                gkeys[key] = (nx, ny, sum(p[0] * nx + p[1] * ny for p in pts) / len(pts))
+            groups.setdefault(key, []).append(fi)
+        ginfo = {}
         ends = {}
-        for kind, pts in faces:
-            if kind != "W":
-                continue
-            ex, ey = max(((pts[(i + 1) % len(pts)][0] - pts[i][0], pts[(i + 1) % len(pts)][1] - pts[i][1])
-                          for i in range(len(pts))), key=lambda e: e[0] ** 2 + e[1] ** 2)
-            ang = math.atan2(ey, ex) % math.pi
-            for p in pts:
+        for key, fis in groups.items():
+            (dx, dy), _ = frames[fis[0]]
+            for fi in fis:          # all faces of the group use the first face's orientation
+                frames[fi] = (frames[fis[0]][0], frames[fis[0]][1], key)
+            gp = [p for fi in fis for p in faces[fi][1]]
+            us = [p[0] * dx + p[1] * dy for p in gp]
+            umin_, umax_ = min(us), max(us)
+            tol = 0.4
+            end_lo = [p[2] for p, u in zip(gp, us) if u < umin_ + tol]
+            end_hi = [p[2] for p, u in zip(gp, us) if u > umax_ - tol]
+            wtop = min(max(end_lo), max(end_hi)) - zmin   # eave: a gable's peak gets no windows
+            wbot = min(p[2] for p in gp) - zmin
+            ang = math.atan2(dy, dx) % math.pi
+            pmin, pmax = gp[us.index(umin_)], gp[us.index(umax_)]
+            for p in (pmin, pmax):
                 ends.setdefault((round(p[0], 1), round(p[1], 1)), []).append(ang)
+            ginfo[key] = (umin_, umax_, wtop, wbot, ang, pmin, pmax, list(zip(us, (p[2] for p in gp))))
+
+        envs = {}
+
+        def wall_envelope(key, prof):
+            """Top outline of a wall: highest point per position, valley points removed."""
+            if key in envs:
+                return envs[key]
+            pts_ = sorted(prof)
+            env = []
+            for u, z in pts_:
+                if env and abs(u - env[-1][0]) < 0.4:
+                    if z > env[-1][1]:
+                        env[-1] = (env[-1][0], z)
+                else:
+                    env.append((u, z))
+            # side edges that lean in (wall meets a neighbour at an angle) end on the ground
+            while len(env) > 2 and env[0][1] < env[1][1] - 1.0 and env[1][0] - env[0][0] < 2.5:
+                del env[0]
+            while len(env) > 2 and env[-1][1] < env[-2][1] - 1.0 and env[-1][0] - env[-2][0] < 2.5:
+                del env[-1]
+            changed = True
+            while changed and len(env) > 2:
+                changed = False
+                for i in range(1, len(env) - 1):
+                    if env[i][1] < min(env[i - 1][1], env[i + 1][1]) - 1.0:
+                        del env[i]
+                        changed = True
+                        break
+            envs[key] = env
+            return env
 
         def is_corner(p, ang):
             for a in ends.get((round(p[0], 1), round(p[1], 1)), ()):
@@ -604,39 +756,45 @@ def build_buildings(blds, img):
                     return True
             return False
 
-        for kind, pts in faces:
+        for fi, (kind, pts) in enumerate(faces):
             if kind == "G":
                 continue
             k = len(pts)
-            # horizontal direction of a wall for facade UVs
-            dx = dy = 0.0
-            for i in range(k):
-                ex = pts[(i + 1) % k][0] - pts[i][0]
-                ey = pts[(i + 1) % k][1] - pts[i][1]
-                if ex * ex + ey * ey > dx * dx + dy * dy:
-                    dx, dy = ex, ey
-            ln = math.hypot(dx, dy) or 1.0
-            dx, dy = dx / ln, dy / ln
-            p0 = pts[0]
-            us = [(p[0] - p0[0]) * dx + (p[1] - p0[1]) * dy for p in pts]
-            umin_, umax_ = min(us), max(us)
-            ang = math.atan2(dy, dx) % math.pi
-            pmin, pmax = pts[us.index(umin_)], pts[us.index(umax_)]
-            q_lo = umin_ if is_corner(pmin, ang) else umin_ - 1000.0
-            q_hi = umax_ if is_corner(pmax, ang) else umax_ + 1000.0
-            # start the window grid so the bays are centred on the wall
-            span = umax_ - umin_
-            uoff = -umin_ - (span - math.floor(span / BAY) * BAY) / 2
-            zs_sorted = sorted((p[2] for p in pts), reverse=True)
-            wtop = zs_sorted[1] - zmin          # eave height: a gable's single peak gets no windows
-            wbot = min(p[2] for p in pts) - zmin
+            fr = frames[fi]
+            if fr is not None and len(fr) == 3:
+                (dx, dy), _, key = fr
+                umin_, umax_, wtop, wbot, ang, pmin, pmax, prof = ginfo[key]
+                fus = [p[0] * dx + p[1] * dy for p in pts]
+                flo, fhi = min(fus), max(fus)
+
+                env = wall_envelope(key, prof)
+
+                def top_at(u0, env=env):
+                    if u0 <= env[0][0]:
+                        return env[0][1]
+                    for (ua, za), (ub, zb) in zip(env, env[1:]):
+                        if u0 <= ub:
+                            return za + (zb - za) * (u0 - ua) / max(ub - ua, 1e-6)
+                    return env[-1][1]
+                wtop = min(top_at(flo), top_at(fhi)) - zmin   # eave of this stretch of wall
+                wbot = min(z for u, z in prof if flo - 0.4 < u < fhi + 0.4) - zmin
+                q_lo = umin_ if is_corner(pmin, ang) else umin_ - 1000.0
+                q_hi = umax_ if is_corner(pmax, ang) else umax_ + 1000.0
+                span = umax_ - umin_
+                uoff = -(span - math.floor(span / BAY) * BAY) / 2   # bays centred on the wall
+                ufun = (lambda p, dx=dx, dy=dy, u0=umin_: p[0] * dx + p[1] * dy - u0)
+                umin_, umax_, q_lo, q_hi = 0.0, span, q_lo - umin_, q_hi - umin_
+            else:                   # roofs and degenerate faces: no windows
+                ufun = (lambda p: 0.0)
+                umin_ = umax_ = q_lo = q_hi = uoff = 0.0
+                wtop = wbot = 0.0
             for p in pts:
                 uv_w.append((wtop, wbot))
                 uv_u.append((umin_ + uoff, umax_ + uoff))
                 uv_q.append((q_lo + uoff, q_hi + uoff))
                 verts.append(L(*p))
                 uv_o.append(ortho_uv(p[0], p[1]))
-                uv_f.append(((p[0] - p0[0]) * dx + (p[1] - p0[1]) * dy + uoff, p[2] - zmin))
+                uv_f.append((ufun(p) + uoff, p[2] - zmin))
                 cols.append(c)
             fidx.extend(range(n, n + k))
             n += k
@@ -943,6 +1101,25 @@ def build_logo_panel(name, width):
     return panel
 
 
+def mark_giant_arch(poly, normal):
+    """Give the station pavilion's front wall the giant-arched-window facade style."""
+    me = bpy.data.objects["Buildings"].data
+    cx = sum(p[0] for p in poly) / len(poly) - OX
+    cy = sum(p[1] for p in poly) / len(poly) - OY
+    cz = sum(p[2] for p in poly) / len(poly) - OZ
+    attr = me.color_attributes["bcol"]
+    hits = 0
+    for f in me.polygons:
+        c = f.center
+        if abs(c.x - cx) < 1.0 and abs(c.y - cy) < 1.0 and abs(c.z - cz) < 1.0 and \
+                f.normal.x * normal[0] + f.normal.y * normal[1] > 0.95:
+            for li in f.loop_indices:
+                r, g_, b_, _ = attr.data[li].color
+                attr.data[li].color = (r, g_, b_, 0.9)
+            hits += 1
+    print("giant arch faces", hits)
+
+
 def build_station(blds):
     import mathutils
     bpy.context.view_layer.update()
@@ -982,9 +1159,11 @@ def build_station(blds):
     lx, ly = surface(fz + 8.0)
     logo.location = L(lx + nx * 0.3, ly + ny * 0.3, fz + 8.0)
     logo.rotation_euler = (0, 0, rot)
-    # big facade clock above the logo
+    eave = sorted((p[2] for p in poly), reverse=True)[1]
+    mark_giant_arch(poly, (nx, ny))
+    # big facade clock in the gable, above the arched window
     clock = build_clock("SBB_FacadeClock", 2.0)
-    cz = min(ztop - 4.0, fz + 19.0)
+    cz = eave - 2.8
     kx, ky = surface(cz)
     clock.location = L(kx + nx * 0.25, ky + ny * 0.25, cz)
     clock.rotation_euler = (0, 0, rot)
@@ -999,6 +1178,288 @@ def build_station(blds):
     c2.location = L(px, py, gz + 5.9)
     c2.rotation_euler = (0, 0, rot)
     return (fx, fy, fz, nx, ny, ztop)
+
+
+# ---------------------------------------------------------------- photographed materials (Poly Haven, CC0)
+TEX_DIR = os.path.join(DATA, "tex")
+TEX_MEAN = {"plaster": (0.494, 0.44, 0.369), "sandstone": (0.64, 0.357, 0.175)}
+
+
+def pbr_nodes(nodes, links, name, vector, scale=1.0):
+    """Image texture set (colour, roughness, normal map) at `scale` metres per tile."""
+    mp = nodes.new("ShaderNodeMapping")
+    mp.inputs["Scale"].default_value = (1 / scale, 1 / scale, 1 / scale)
+    links.new(vector, mp.inputs["Vector"])
+    out = {}
+    for suf, key, cs in (("diff", "color", "sRGB"), ("rough", "rough", "Non-Color"), ("nor", "normal", "Non-Color")):
+        path_ = os.path.join(TEX_DIR, f"{name}_{suf}.jpg")
+        if not os.path.exists(path_):
+            continue
+        img = bpy.data.images.load(path_, check_existing=True)
+        img.colorspace_settings.name = cs
+        t = nodes.new("ShaderNodeTexImage")
+        t.image = img
+        links.new(mp.outputs[0], t.inputs[0])
+        out[key] = t.outputs["Color"]
+    if "normal" in out:
+        nm = nodes.new("ShaderNodeNormalMap")
+        nm.inputs["Strength"].default_value = 1.0
+        links.new(out["normal"], nm.inputs["Color"])
+        out["normal"] = nm.outputs[0]
+    return out
+
+
+def textured_material(name, tex, scale, tint=None, rough_mul=1.0, uv=None):
+    m, nodes, links = new_mat(name)
+    b = bsdf_of(nodes)
+    if uv:
+        u = nodes.new("ShaderNodeUVMap")
+        u.uv_map = uv
+        vec = u.outputs[0]
+    else:
+        vec = nodes.new("ShaderNodeTexCoord").outputs["Object"]
+    t = pbr_nodes(nodes, links, tex, vec, scale)
+    col = t.get("color")
+    if tint and col is not None:
+        mx = nodes.new("ShaderNodeMix")
+        mx.data_type = "RGBA"
+        mx.blend_type = "MULTIPLY"
+        mx.inputs[0].default_value = 1.0
+        links.new(col, mx.inputs[6])
+        mx.inputs[7].default_value = (*tint, 1)
+        col = mx.outputs[2]
+    if col is not None:
+        links.new(col, b.inputs["Base Color"])
+    if "rough" in t:
+        r = nodes.new("ShaderNodeMath")
+        r.operation = "MULTIPLY"
+        r.use_clamp = True
+        links.new(t["rough"], r.inputs[0])
+        r.inputs[1].default_value = rough_mul
+        links.new(r.outputs[0], b.inputs["Roughness"])
+    if "normal" in t:
+        links.new(t["normal"], b.inputs["Normal"])
+    return m, nodes, links, b, t
+
+
+def road_material():
+    """Asphalt with lane markings drawn from the road's own UVs (u along, v across, metres)."""
+    m, nodes, links, b, t = textured_material("Asphalt", "asphalt", 4.0, uv="road", tint=(0.8, 0.8, 0.8),
+                                              rough_mul=1.6)
+    g = NodeMath(nodes, links)
+    uvn = nodes.new("ShaderNodeUVMap")
+    uvn.uv_map = "road"
+    s1 = nodes.new("ShaderNodeSeparateXYZ")
+    links.new(uvn.outputs[0], s1.inputs[0])
+    inf = nodes.new("ShaderNodeUVMap")
+    inf.uv_map = "roadinfo"
+    s2 = nodes.new("ShaderNodeSeparateXYZ")
+    links.new(inf.outputs[0], s2.inputs[0])
+    u, v, w, oneway = s1.outputs[0], s1.outputs[1], s2.outputs[0], s2.outputs[1]
+    marked = g.gt(w, 5.9)
+    edge = g.mul(marked, g.max(g.band(v, 0.25, 0.37), g.band(g.sub(w, v), 0.25, 0.37)))
+    dash = g.lt(g.op("FRACT", g.div(u, 6.0)), 0.5)
+    centre = g.mul(g.mul(marked, g.inv(oneway)), g.mul(g.lt(g.abs(g.sub(v, g.mul(w, 0.5))), 0.07), dash))
+    lane = g.mul(g.mul(g.mul(oneway, g.gt(w, 6.4)), g.lt(g.abs(g.sub(v, g.mul(w, 0.5))), 0.07)), dash)
+    paint = g.max(g.max(edge, centre), lane)
+    # worn paint: break it up with noise
+    wear = nodes.new("ShaderNodeTexNoise")
+    wear.inputs["Scale"].default_value = 3.0
+    links.new(uvn.outputs[0], wear.inputs["Vector"])
+    paint = g.mul(paint, g.smooth(wear.outputs["Fac"], 0.3, 0.45))
+    base_link = b.inputs["Base Color"].links[0].from_socket
+    col = g.mix(paint, base_link, (0.75, 0.75, 0.72))
+    links.new(col, b.inputs["Base Color"])
+    rough_link = b.inputs["Roughness"].links[0].from_socket
+    links.new(g.mixf(paint, rough_link, 0.55), b.inputs["Roughness"])
+    return m
+
+
+def ballast_material():
+    """Track bed: ballast with concrete sleepers every 0.6 m."""
+    m, nodes, links, b, t = textured_material("Ballast", "ballast", 1.5, uv="road")
+    g = NodeMath(nodes, links)
+    uvn = nodes.new("ShaderNodeUVMap")
+    uvn.uv_map = "road"
+    s1 = nodes.new("ShaderNodeSeparateXYZ")
+    links.new(uvn.outputs[0], s1.inputs[0])
+    u, v = s1.outputs[0], s1.outputs[1]
+    sleeper = g.mul(g.lt(g.op("FRACT", g.div(u, 0.6)), 0.4), g.band(v, 0.3, 2.9))
+    base_link = b.inputs["Base Color"].links[0].from_socket
+    links.new(g.mix(sleeper, base_link, (0.32, 0.31, 0.29)), b.inputs["Base Color"])
+    return m
+
+
+def _resample(pts, step=3.0):
+    out = [pts[0]]
+    for a, b_ in zip(pts, pts[1:]):
+        d = math.dist(a, b_)
+        n = max(1, int(d // step))
+        for i in range(1, n + 1):
+            out.append((a[0] + (b_[0] - a[0]) * i / n, a[1] + (b_[1] - a[1]) * i / n))
+    return out
+
+
+def _offsets(pts):
+    """Unit left normals at each point (averaged at joints)."""
+    nrm = []
+    for i in range(len(pts)):
+        a = pts[max(0, i - 1)]
+        b_ = pts[min(len(pts) - 1, i + 1)]
+        dx, dy = b_[0] - a[0], b_[1] - a[1]
+        ln = math.hypot(dx, dy) or 1.0
+        nrm.append((-dy / ln, dx / ln))
+    return nrm
+
+
+class Ribbons:
+    """Accumulates draped strips into one mesh with 'road' and 'roadinfo' UV layers."""
+
+    def __init__(self):
+        self.verts, self.fidx, self.fsize, self.uv, self.info, self.mat = [], [], [], [], [], []
+
+    def strip(self, pts, width, zfun, offset=0.0, info=(0.0, 0.0), mat=0, side_wall=None):
+        """Strip of `width` centred `offset` metres left of the centre line.
+
+        side_wall=(edge, depth): also add a vertical face (kerb) along edge 'L' or 'R'."""
+        nrm = _offsets(pts)
+        along = [0.0]
+        for a, b_ in zip(pts, pts[1:]):
+            along.append(along[-1] + math.dist(a, b_))
+        rows = []
+        for (x, y), (nx, ny), u in zip(pts, nrm, along):
+            cx, cy = x + nx * offset, y + ny * offset
+            lx, ly = cx + nx * width / 2, cy + ny * width / 2
+            rx, ry = cx - nx * width / 2, cy - ny * width / 2
+            rows.append(((rx, ry, zfun(rx, ry)), (lx, ly, zfun(lx, ly)), u))
+        for (r0, l0, u0), (r1, l1, u1) in zip(rows, rows[1:]):
+            self._quad([r0, r1, l1, l0], [(u0, 0), (u1, 0), (u1, width), (u0, width)], info, mat)
+            if side_wall:
+                edge, depth = side_wall
+                a0, a1 = (r0, r1) if edge == "R" else (l1, l0)
+                quad = [(a0[0], a0[1], a0[2] - depth), (a1[0], a1[1], a1[2] - depth), a1, a0]
+                self._quad(quad, [(u0, 0), (u1, 0), (u1, depth), (u0, depth)], info, mat + 1)
+
+    def _quad(self, q, uvs, info, mat):
+        n = len(self.verts)
+        for p, t in zip(q, uvs):
+            self.verts.append(L(*p))
+            self.uv.append(t)
+            self.info.append(info)
+        self.fidx.extend(range(n, n + 4))
+        self.fsize.append(4)
+        self.mat.append(mat)
+
+    def polygon(self, ring, zfun, mat=0):
+        n = len(self.verts)
+        for x, y in ring:
+            self.verts.append(L(x, y, zfun(x, y)))
+            self.uv.append((x - OX, y - OY))
+            self.info.append((0.0, 0.0))
+        self.fidx.extend(range(n, n + len(ring)))
+        self.fsize.append(len(ring))
+        self.mat.append(mat)
+
+    def build(self, name, materials, triangulate=False):
+        if not self.fsize:
+            return None
+        me = build_mesh(name, self.verts, self.fidx, self.fsize,
+                        uvs={"road": self.uv, "roadinfo": self.info}, mat_idx=self.mat)
+        if triangulate:
+            import bmesh
+            bm = bmesh.new()
+            bm.from_mesh(me)
+            bmesh.ops.triangulate(bm, faces=bm.faces[:], quad_method="BEAUTY", ngon_method="BEAUTY")
+            bm.to_mesh(me)
+            bm.free()
+        for m_ in materials:
+            me.materials.append(m_)
+        return link(bpy.data.objects.new(name, me))
+
+
+ROAD_W = {"motorway": 7.5, "trunk": 7.5, "primary": 12.0, "secondary": 10.0, "tertiary": 8.5,
+          "residential": 6.5, "unclassified": 6.5, "service": 4.0, "road": 6.0,
+          "motorway_link": 5.0, "trunk_link": 5.0, "primary_link": 5.5, "secondary_link": 5.5,
+          "tertiary_link": 5.0}
+WITH_SIDEWALK = {"primary", "secondary", "tertiary", "residential", "unclassified"}
+FOOT_W = {"footway": 2.5, "path": 2.0, "cycleway": 2.2, "steps": 2.0, "pedestrian": 8.0, "living_street": 6.0}
+COBBLED = {"pedestrian", "living_street"}
+
+
+def _ground(off):
+    return lambda x, y: max(dem_z(x, y), OZ + 0.3) + off
+
+
+def build_streets():
+    """Roads, pavements, kerbs, cobbled squares, tram rails and railway tracks from OSM."""
+    f = os.path.join(DATA, "osm_roads.json")
+    if not os.path.exists(f):
+        print("no osm_roads.json: skipping streets")
+        return
+    els = json.load(open(f))["elements"]
+    roads, walks, kerbs, cobbles, areas, tram, track, rails = (Ribbons() for _ in range(8))
+    n_ways = 0
+    for e in els:
+        t = e.get("tags", {})
+        if e["type"] != "way" or "geometry" not in e:
+            continue
+        if t.get("tunnel") in ("yes", "building_passage") or t.get("indoor") == "yes" or t.get("layer", "0").startswith("-"):
+            continue
+        if t.get("bridge"):                      # decks are built by build_bridges
+            continue
+        pts = [to_lv95.transform(g["lon"], g["lat"]) for g in e["geometry"]]
+        pts = [p for p in pts if X0 - 50 < p[0] < X1 + 50 and Y0 - 50 < p[1] < Y1 + 50]
+        if len(pts) < 2:
+            continue
+        hw = t.get("highway")
+        rw = t.get("railway")
+        if t.get("area") == "yes" and math.dist(pts[0], pts[-1]) < 0.5:
+            ring = pts[:-1]
+            if len(ring) >= 3:
+                areas.polygon(ring, _ground(0.04), mat=0 if hw == "pedestrian" else 1)
+            continue
+        line = _resample(pts)
+        if hw in ROAD_W:
+            oneway = t.get("oneway") in ("yes", "1", "-1") or hw.endswith("_link") or hw == "motorway"
+            try:
+                w = float(t["width"])
+            except (KeyError, ValueError):
+                try:
+                    w = int(t["lanes"]) * 3.2
+                except (KeyError, ValueError):
+                    w = ROAD_W[hw] * (0.6 if oneway and hw in ("primary", "secondary") else 1.0)
+            rank = {"primary": 0.03, "secondary": 0.02, "tertiary": 0.01}.get(hw, 0.0)
+            roads.strip(line, w, _ground(0.08 + rank), info=(w, 1.0 if oneway else 0.0))
+            if hw in WITH_SIDEWALK and t.get("sidewalk", "both") not in ("no", "none", "separate"):
+                for side in (1, -1):
+                    off = side * (w / 2 + 1.3)
+                    kerbs.strip(line, 2.6, _ground(0.08 + 0.14), offset=off,
+                                side_wall=("R" if side > 0 else "L", 0.14))
+            n_ways += 1
+        elif hw in FOOT_W:
+            (cobbles if hw in COBBLED else walks).strip(line, FOOT_W[hw], _ground(0.06 if hw in COBBLED else 0.07))
+            n_ways += 1
+        elif rw == "tram":
+            for side in (0.5, -0.5):                        # Basel trams run on metre gauge
+                tram.strip(line, 0.07, _ground(0.105), offset=side * 1.07)
+        elif rw in ("rail", "light_rail") and t.get("service") not in ("yard_x",):
+            track.strip(line, 3.2, _ground(0.12))
+            for side in (0.5, -0.5):
+                rails.strip(line, 0.075, _ground(0.12 + 0.2), offset=side * 1.51,
+                            side_wall=("L", 0.17))
+    steel = simple_mat("RailSteel", (0.32, 0.31, 0.3), 0.25, metal=1.0)
+    granite = simple_mat("Kerb", (0.30, 0.30, 0.29), 0.7)
+    pave, *_ = textured_material("Pavement", "pavement", 2.0, uv="road")
+    cob, *_ = textured_material("Cobbles", "cobble", 2.5, uv="road")
+    roads.build("Roads", [road_material()])
+    walks.build("Footways", [pave])
+    cobbles.build("Cobbles", [cob])
+    kerbs.build("Pavements", [pave, granite])
+    areas.build("Squares", [cob, pave], triangulate=True)
+    tram.build("TramRails", [steel])
+    track.build("TrackBeds", [ballast_material()])
+    rails.build("Rails", [steel, steel])
+    print("streets", n_ways)
 
 
 # ---------------------------------------------------------------- walking man
@@ -1285,7 +1746,31 @@ def setup_world(sun_elev_deg=32.0, sun_azim_deg=235.0):
     bg.inputs["Strength"].default_value = 0.35
     links.new(sky.outputs[0], bg.inputs[0])
     out = nodes.get("World Output") or nodes.new("ShaderNodeOutputWorld")
-    links.new(bg.outputs[0], out.inputs[0])
+    sky_file = os.path.join(DATA, "tex", "sky.exr")
+    if os.path.exists(sky_file):
+        # the physical sky lights the scene; the camera and reflections see a real cloudy sky
+        env = nodes.new("ShaderNodeTexEnvironment")
+        env.image = bpy.data.images.load(sky_file)
+        mp = nodes.new("ShaderNodeMapping")
+        mp.inputs["Rotation"].default_value = (0, 0, math.radians(110))
+        tc = nodes.new("ShaderNodeTexCoord")
+        links.new(tc.outputs["Generated"], mp.inputs[0])
+        links.new(mp.outputs[0], env.inputs[0])
+        bg2 = nodes.new("ShaderNodeBackground")
+        bg2.inputs["Strength"].default_value = 0.9
+        links.new(env.outputs[0], bg2.inputs[0])
+        lp = nodes.new("ShaderNodeLightPath")
+        either = nodes.new("ShaderNodeMath")
+        either.operation = "MAXIMUM"
+        links.new(lp.outputs["Is Camera Ray"], either.inputs[0])
+        links.new(lp.outputs["Is Glossy Ray"], either.inputs[1])
+        ms = nodes.new("ShaderNodeMixShader")
+        links.new(either.outputs[0], ms.inputs[0])
+        links.new(bg.outputs[0], ms.inputs[1])
+        links.new(bg2.outputs[0], ms.inputs[2])
+        links.new(ms.outputs[0], out.inputs[0])
+    else:
+        links.new(bg.outputs[0], out.inputs[0])
     # aerial perspective: a thin scattering atmosphere box (a world volume would block the sun)
     m, mn, ml = new_mat("Haze")
     for n in list(mn):
@@ -1399,6 +1884,7 @@ def main():
     print("buildings", len(blds))
     build_buildings(blds, img)
     build_bridges()
+    build_streets()
     print("trees", build_trees())
     st = build_station(blds)
     setup_world()
@@ -1426,6 +1912,9 @@ def main():
 
     if walker_cam is not None:
         cams.append(("08_walker", walker_cam))
+    mz = dem_z(*MARKTPLATZ)
+    cams.append(("09_marktplatz", add_camera("Cam_Marktplatz", L(MARKTPLATZ[0], MARKTPLATZ[1], mz + 1.7),
+                                             L(RATHAUS[0], RATHAUS[1], mz + 9), 20)))
     sc = bpy.context.scene
     sc.camera = cams[0][1]
     walker = bpy.data.objects.get("Walker")

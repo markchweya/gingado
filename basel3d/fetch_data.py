@@ -179,6 +179,40 @@ def fetch_osm():
     print("osm", len(json.load(open(path("osm.json")))["elements"]), "elements")
 
 
+ROADS_QUERY = """[out:json][timeout:180];
+(
+ way["highway"](47.540,7.575,47.572,7.615);
+ way["railway"~"^(tram|rail|light_rail)$"](47.540,7.575,47.572,7.615);
+);
+out geom tags;"""
+
+
+def fetch_roads():
+    """Streets, footpaths, squares, tram and rail lines for the street-level surfaces."""
+    data = urllib.parse.urlencode({"data": ROADS_QUERY}).encode()
+    open(path("osm_roads.json"), "wb").write(get(OVERPASS, data=data))
+    print("roads", len(json.load(open(path("osm_roads.json")))["elements"]), "ways")
+
+
+# Poly Haven (CC0) photographed materials, 2k: asset id -> local name
+TEXTURES = {"asphalt_02": "asphalt", "cobblestone_floor_08": "cobble", "concrete_pavement_02": "pavement",
+            "plastered_wall_02": "plaster", "sandstone_cracks": "sandstone", "rocks_ground_05": "ballast"}
+SKY = "kloofendal_48d_partly_cloudy_puresky"
+
+
+def fetch_textures():
+    os.makedirs(path("tex"), exist_ok=True)
+    for aid, name in TEXTURES.items():
+        files = json.loads(get(f"https://api.polyhaven.com/files/{aid}"))
+        for key, suf in (("Diffuse", "diff"), ("nor_gl", "nor"), ("Rough", "rough")):
+            if key in files and "2k" in files[key]:
+                open(path("tex", f"{name}_{suf}.jpg"), "wb").write(get(files[key]["2k"]["jpg"]["url"]))
+        print("texture", aid)
+    hdri = json.loads(get(f"https://api.polyhaven.com/files/{SKY}"))["hdri"]["2k"]
+    open(path("tex", "sky.exr"), "wb").write(get(hdri["exr"]["url"]))
+    print("sky", SKY)
+
+
 def fetch_logo():
     import cairosvg
     os.makedirs(path("logo"), exist_ok=True)
@@ -199,5 +233,7 @@ if __name__ == "__main__":
     fetch_dem()
     fetch_imagery()
     fetch_osm()
+    fetch_roads()
+    fetch_textures()
     fetch_logo()
     fetch_buildings()

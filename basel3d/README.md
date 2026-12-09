@@ -10,7 +10,7 @@ rendered in Blender (Cycles) in the oblique look of a 3D map viewer.
 | ![Basel SBB](renders/04_basel_sbb.jpg) | ![Station clock and SBB CFF FFS sign](renders/05_sbb_clock.jpg) |
 | ![Münster and the Rhine](renders/02_muenster_rhine.jpg) | ![Mittlere Brücke](renders/03_mittlere_bruecke.jpg) |
 | ![Kleinbasel](renders/07_kleinbasel.jpg) | ![Basel SBB track field](renders/06_sbb_tracks.jpg) |
-| ![Walking on Centralbahnplatz](renders/08_walker.jpg) | |
+| ![Walking on Centralbahnplatz](renders/08_walker.jpg) | ![Rathaus on Marktplatz, at eye level](renders/09_marktplatz.jpg) |
 
 ## Walk through Basel with the arrow keys
 
@@ -43,11 +43,14 @@ Badischer Bahnhof.
 | Surroundings to the horizon | SWISSIMAGE, 5 m | 18 × 17 km, including the German and French border areas |
 | Rhine | water cells of the DTM | glossy water shader with flowing ripples |
 | Bridges | OpenStreetMap | decks of all road and rail bridges |
+| Streets and squares | OpenStreetMap `highway`, `railway` | 5,600 ways laid on the terrain at their real widths: asphalt roads with lane and edge markings, raised pavements with granite kerbs, cobbled old-town lanes, paved squares, tram rails in the street and ballast with sleepers under the main-line tracks |
+| Surface materials | Poly Haven photographed textures (CC0) | asphalt, cobblestones, concrete paving, plaster, sandstone and track ballast, each with colour, normal and roughness maps; the asphalt grain also runs under the aerial photo wherever no street covers the ground |
 | 3,170 street trees | OpenStreetMap `natural=tree` | instanced, randomly scaled and rotated |
-| Facades | procedural, per building | three styles: arched windows with stone surrounds, keystones, quoins, string courses and arcaded ground floors; Basel town houses with green louvred shutters; modern buildings with plain wide windows. Windows only fill whole bays and storeys, and each pane varies in tint, reflection and curtains |
+| Facades | procedural, per building, on photographed plaster and sandstone | three styles: arched windows with stone surrounds, keystones, quoins, string courses and arcaded ground floors; Basel town houses with green louvred shutters; modern buildings with plain wide windows. Each wall plane gets one window grid centred on it, so windows are never cut by roof slopes, corners or the triangles the wall is made of; each pane varies in tint, reflection and curtains |
 | Walking man | CesiumMan rig (Khronos glTF sample assets) | re-dressed in jacket, jeans and shoes, with a modelled head and hair; arrow-key controller embedded in the file |
+| Rathaus | LOD2 building on Marktplatz | painted in its red, with an eye-level camera from the square |
 | Basel SBB | OpenStreetMap entrances and LOD2 facade | backlit SBB CFF FFS sign above the entrance, Swiss railway-style wall clock on the central pavilion, double-sided platform clock on a mast in Centralbahnplatz |
-| Light | Blender sky model (multiple scattering) and a sun lamp | late afternoon, sun from the south-west; thin haze box for aerial perspective |
+| Light | Blender sky model (multiple scattering), a sun lamp and a photographed cloudy sky (Poly Haven HDRI, CC0) | late afternoon, sun from the south-west; real clouds in the sky and in the windows; thin haze box for aerial perspective |
 
 The clocks show 16:37, matching the sun position.
 
@@ -77,14 +80,17 @@ blender -b -P build_basel.py -- data out
 ```
 
 `out/basel_stadt.blend` is self-contained: the textures are packed into it. Open it in Blender
-and pick a camera (`Cam_01_overview`, `Cam_SBB`, `Cam_Clock`, …). Set `NO_RENDER=1` to write
+and pick a camera (`Cam_01_overview`, `Cam_SBB`, `Cam_Clock`, `Cam_Marktplatz`, …). Set `NO_RENDER=1` to write
 only the `.blend`, or `RENDER_ONLY=sbb` to render a subset of the views.
 
 ## Attribution
 
 * Buildings, terrain and aerial imagery: © swisstopo (Federal Office of Topography), open
   government data.
-* Trees, bridges, station entrances: © OpenStreetMap contributors, ODbL.
+* Streets, trees, bridges, station entrances: © OpenStreetMap contributors, ODbL.
+* Textures and sky: Poly Haven (polyhaven.com), CC0: asphalt_02, cobblestone_floor_08,
+  concrete_pavement_02, plastered_wall_02, sandstone_cracks, rocks_ground_05 and
+  kloofendal_48d_partly_cloudy_puresky.
 * Walking figure: CesiumMan by Cesium, from the Khronos glTF Sample Assets, CC BY 4.0. Its
   original texture and logo are not used.
 * SBB CFF FFS logo: Wikimedia Commons; the logo is a trademark of SBB AG. It is used here only
