@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Warte tram cab</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body class="solo">
+<div class="glass" id="screen"></div>
+<script type="module">
+import { remoteTransport, renderTram, bindActions, patch } from './ui.js';
+const id = new URLSearchParams(location.search).get('id') ?? 'tram-4';
+const t = remoteTransport();
+const el = document.getElementById('screen');
+let lastAsk = null;
+t.subscribe((s) => {
+  patch(el, renderTram(s, id));
+  // Chime once per new request so the driver needn't watch the screen.
+  const ask = s.requests.find((r) => r.tramId === id && r.status === 'pending');
+  if (ask && ask.id !== lastAsk) {
+    lastAsk = ask.id;
+    try {
+      const ctx = new AudioContext(); const o = ctx.createOscillator(); const g = ctx.createGain();
+      o.frequency.value = 880; g.gain.value = 0.15; o.connect(g).connect(ctx.destination); o.start(); o.stop(ctx.currentTime + 0.25);
+    } catch { /* audio blocked until first tap */ }
+  }
+});
+bindActions(el, t.act, { busId: () => null });
+</script>
+</body>
+</html>
