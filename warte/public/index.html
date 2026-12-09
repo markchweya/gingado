@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Warte transfer hold</title>
+<meta name="claude:search" content="A live simulation of Warte, a system that lets bus riders ask a connecting tram to wait. A bus passenger screen with a yellow WARTE button and a tram driver's cab display sit side by side above an animated street scene of a bus arriving at a tram stop. Similar to connection protection or transfer guarantee systems in public transport.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand"><div class="hsign" aria-hidden="true">H</div>
+    <div><h1>Warte</h1><p>Riders on a bus ask the connecting tram to wait. The driver sees it, the tram holds, nobody runs.</p></div></div>
+  <div class="ctl">
+    <button id="restart" type="button">Restart</button>
+    <button id="pause" type="button" aria-pressed="false">Pause</button>
+    <div class="seg" role="group" aria-label="Simulation speed">
+      <button type="button" data-speed="1" aria-pressed="true">1×</button>
+      <button type="button" data-speed="2" aria-pressed="false">2×</button>
+      <button type="button" data-speed="4" aria-pressed="false">4×</button>
+    </div>
+    <span class="mode" id="mode"></span>
+  </div>
+</header>
+
+<main>
+  <section class="street" aria-label="Street view">
+    <div class="fig"><svg id="street" role="img" aria-label="Bus 42 approaching Central Station, trams 2, 4 and 7 at the platform"></svg></div>
+    <div class="outcomes" id="outcomes"></div>
+  </section>
+
+  <section class="screens">
+    <div>
+      <div class="label"><h2>Bus 42 · passenger screen</h2><span>Mounted by the doors</span></div>
+      <div class="device"><div class="glass" id="bus"></div></div>
+    </div>
+    <div>
+      <div class="label"><h2>Tram cab display</h2>
+        <div class="tabs" role="group" aria-label="Choose tram">
+          <button type="button" data-tram="tram-2" aria-pressed="false">2</button>
+          <button type="button" data-tram="tram-4" aria-pressed="true">4</button>
+          <button type="button" data-tram="tram-7" aria-pressed="false">7</button>
+        </div></div>
+      <div class="device"><div class="glass" id="tram"></div></div>
+    </div>
+  </section>
+
+  <section class="below">
+    <div class="box"><h2>What happened</h2><ol class="log" id="log"></ol></div>
+    <div class="box"><h2>Rules the system enforces</h2>
+      <ul class="rules">
+        <li>The button opens only when the bus is <b>4 min</b> or less from the stop, so nobody holds a tram from across town.</li>
+        <li>A tram never waits more than <b>60 s</b>, and a tram already <b>2 min</b> late is never held.</li>
+        <li>If waiting isn't needed, the screen says "You'll make it" instead of showing the button.</li>
+        <li>The driver gets <b>8 s</b> to decline. Silence means hold, so driving isn't interrupted by a tap.</li>
+        <li>The hold follows the bus live: a bus stuck in traffic stretches it, up to the limit.</li>
+        <li>Every extra press adds a rider to the count the driver sees, never a second request.</li>
+      </ul>
+      <p class="note">Sample scenario: times, lines and stop are invented for the demo.</p>
+    </div>
+  </section>
+</main>
+<script type="module" src="demo.js"></script>
+</body>
+</html>

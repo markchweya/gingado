@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Warte bus screen</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body class="solo">
+<div class="glass" id="screen"></div>
+<script type="module">
+import { remoteTransport, renderBus, bindActions, patch } from './ui.js';
+const id = new URLSearchParams(location.search).get('id') ?? 'bus-42';
+const t = remoteTransport();
+const el = document.getElementById('screen');
+t.subscribe((s) => patch(el, renderBus(s, id)));
+bindActions(el, t.act, { busId: () => id });
+</script>
+</body>
+</html>

@@ -1,0 +1,14 @@
+{
+  "name": "warte",
+  "version": "0.1.0",
+  "description": "Bus riders ask the connecting tram to wait: hold engine, reference server and screens.",
+  "type": "module",
+  "private": true,
+  "license": "Apache-2.0",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test test/*.test.js",
+    "build:standalone": "node scripts/build-standalone.mjs"
+  }
+}
