@@ -83,6 +83,32 @@ blender -b -P build_basel.py -- data out
 and pick a camera (`Cam_01_overview`, `Cam_SBB`, `Cam_Clock`, `Cam_Marktplatz`, …). Set `NO_RENDER=1` to write
 only the `.blend`, or `RENDER_ONLY=sbb` to render a subset of the views.
 
+## Workflow
+
+`make_all.sh` runs every step in order, or only the steps you name:
+
+```bash
+pip install bpy numpy pillow rasterio cairosvg imageio-ffmpeg
+```
+
+```bash
+./make_all.sh
+```
+
+| Step | Script | Result |
+|---|---|---|
+| `data` | `fetch_data.py` | open data and textures in `data/` |
+| `model` | `build_basel.py` | `out/basel_stadt.blend` and the still renders (about 40 minutes on 4 cores) |
+| `check` | `tools/test_walk.py` | confirms that walls and the Rhine stop the man |
+| `film` | `film.py` | film frames and `basel_film.blend` in `out/film/` (about 3 hours on 4 cores, resumable) |
+| `grade` | `grade_film.py` | `out/basel_film.mp4` |
+
+For example, `./make_all.sh film grade` remakes only the film.
+
+Other tools: `tools/render_view.py` renders a single camera (`--draft` for a quick look).
+`tools/record_walk.py` and `tools/add_key_overlay.py` record the arrow-key controls with an
+on-screen key display.
+
 ## Make the walkthrough film
 
 `film.py` turns the model into a 30-second film: a flight over the Rhine, then the man walking
