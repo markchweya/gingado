@@ -83,6 +83,26 @@ blender -b -P build_basel.py -- data out
 and pick a camera (`Cam_01_overview`, `Cam_SBB`, `Cam_Clock`, `Cam_Marktplatz`, …). Set `NO_RENDER=1` to write
 only the `.blend`, or `RENDER_ONLY=sbb` to render a subset of the views.
 
+## Make the walkthrough film
+
+`film.py` turns the model into a 30-second film: a flight over the Rhine, then the man walking
+across Marktplatz, the Mittlere Brücke, Münsterplatz and Centralbahnplatz, then a pull-back over
+the station. For the film it adds a low evening sun, distance haze, moving waves, motion blur, trees
+with real leaves and a rebuilt Mittlere Brücke (stone arches, parapets, tram rails, lamps).
+It also saves `basel_film.blend`, which plays on Blender's timeline. `grade_film.py` applies the
+colour grade and encodes the MP4.
+
+```bash
+python film.py out/basel_stadt.blend out/film --samples 4
+```
+
+```bash
+pip install imageio-ffmpeg && python grade_film.py out/film basel_film.mp4
+```
+
+Rendering takes a few hours on a 4-core CPU. Finished frames are kept, so it can be stopped and
+restarted.
+
 ## Attribution
 
 * Buildings, terrain and aerial imagery: © swisstopo (Federal Office of Topography), open
