@@ -20,6 +20,24 @@ print("operator registered:", hasattr(bpy.types, "BASEL_OT_walk"))
 ns["build_bvh"]()
 root = bpy.data.objects["Walker"]; cam = bpy.data.objects["Cam_Follow"]
 st = ns["WalkState"](root, cam)
+heading0 = st.heading
+
+
+def facing():
+    """Direction the body points in, degrees clockwise from north, from the posed head."""
+    bpy.context.view_layer.update()
+    f = bpy.data.objects["WalkerHead"].matrix_world.to_3x3() @ Vector((0, -1, 0))
+    return math.degrees(math.atan2(f.x, f.y))
+
+
+for deg in (0, 90, 180, 270):
+    st.heading = math.radians(deg)
+    st.apply(0)
+    off = (facing() - deg + 180) % 360 - 180
+    assert abs(off) < 25, f"heading {deg} but his head points {off:.0f} degrees away from it"
+print("faces the way he walks")
+st = ns["WalkState"](root, cam)
+st.heading = heading0
 start = st.pos.copy(); print("start", tuple(round(c, 2) for c in start), "heading", round(math.degrees(st.heading)))
 t0 = time.perf_counter()
 for i in range(60 * 40):            # 40 s walking straight at the station
