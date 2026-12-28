@@ -102,10 +102,12 @@ pip install bpy numpy pillow rasterio cairosvg imageio-ffmpeg
 | `check` | `tools/test_walk.py` | confirms that walls and the Rhine stop the man |
 | `film` | `film.py` | film frames and `basel_film.blend` in `out/film/` (about 3 hours on 4 cores, resumable) |
 | `grade` | `grade_film.py` | `out/basel_film.mp4` |
+| `bridge` | `fetch_bridge_data.py`, `bridge_shot.py` | the bridge scene in `out/bridge/` (needs the `film` step; several hours on 4 cores, resumable) |
 
 For example, `./make_all.sh film grade` remakes only the film.
 
-Other tools: `tools/render_view.py` renders a single camera (`--draft` for a quick look).
+Other tools: `tools/test_people.py` checks the walk (cadence, speed, foot sliding).
+`tools/render_view.py` renders a single camera (`--draft` for a quick look).
 `tools/record_walk.py` and `tools/add_key_overlay.py` record the arrow-key controls with an
 on-screen key display.
 
@@ -129,6 +131,20 @@ pip install imageio-ffmpeg && python grade_film.py out/film basel_film.mp4
 Rendering takes a few hours on a 4-core CPU. Finished frames are kept, so it can be stopped and
 restarted.
 
+## The bridge scene
+
+`bridge_shot.py` is the first scene finished to a higher standard: two shots on the Mittlere Brücke
+in early morning light. It starts from `basel_film.blend` and
+
+* replaces the stylised figure with a realistic man and thirteen passers-by (`people.py`), driven by
+  motion capture: 112 steps a minute at 1.35 m/s, with the recorded root motion so feet do not slide
+* takes the aerial photo off the roofs and the steep river bank: tile, slate, gravel, stone and ivy
+* adds chimneys, a tram, overhead wires, granite coping and the Käppelijoch chapel
+* lights it with a 12 degree sun, a matching sky photo and thin mist on the river only
+* films it at 85 mm and 50 mm with shallow depth of field and slight handheld movement
+
+The chapel and tram are modelled from general knowledge, not from measured drawings or photos.
+
 ## Attribution
 
 * Buildings, terrain and aerial imagery: © swisstopo (Federal Office of Topography), open
@@ -139,5 +155,9 @@ restarted.
   kloofendal_48d_partly_cloudy_puresky.
 * Walking figure: CesiumMan by Cesium, from the Khronos glTF Sample Assets, CC BY 4.0. Its
   original texture and logo are not used.
+* People and motion capture in the bridge scene: Microsoft Rocketbox Avatar Library, MIT License,
+  © 2020 Microsoft.
+* Bridge scene textures and sky: Poly Haven, CC0: clay_roof_tiles_03, grey_roof_tiles_02,
+  stone_brick_wall_001, old_stone_wall and hilly_terrain_01_puresky.
 * SBB CFF FFS logo: Wikimedia Commons; the logo is a trademark of SBB AG. It is used here only
   to depict the real station signage.
