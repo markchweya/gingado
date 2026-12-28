@@ -28,7 +28,7 @@ STEP_UP = 0.6             # highest step he climbs
 BODY_RADIUS = 0.35
 CAM_DISTANCE = 5.5
 CAM_HEIGHT = 2.3
-SOLID = ("Terrain", "Buildings", "Bridges")
+SOLID = ("Terrain", "Buildings", "Bridges", "Roads", "Footways", "Pavements", "Cobbles", "Squares")
 WATER = "Rhine"
 
 _bvh = {}
