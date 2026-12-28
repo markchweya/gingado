@@ -1370,6 +1370,16 @@ class Ribbons:
             bm = bmesh.new()
             bm.from_mesh(me)
             bmesh.ops.triangulate(bm, faces=bm.faces[:], quad_method="BEAUTY", ngon_method="BEAUTY")
+            # split to about the terrain's grid and drape over it, or the ground pokes through
+            for _ in range(8):
+                long_ = [e for e in bm.edges if e.calc_length() > 2.0]
+                if not long_:
+                    break
+                bmesh.ops.subdivide_edges(bm, edges=long_, cuts=1)
+                bmesh.ops.triangulate(bm, faces=[f for f in bm.faces if len(f.verts) > 3])
+            zfun = _ground(0.07)
+            for v in bm.verts:
+                v.co.z = zfun(v.co.x + OX, v.co.y + OY) - OZ
             bm.to_mesh(me)
             bm.free()
         for m_ in materials:
