@@ -62,8 +62,8 @@ dem = np.load(os.path.join(DATA, "dem.npy"))
 
 def dem_z(x, y):
     """Bilinear DTM lookup at LV95 x, y."""
-    fx = (x - X0) / DEM_RES
-    fy = (Y1 - y) / DEM_RES
+    fx = (x - X0) / DEM_RES - 0.5              # heights sit at cell centres, as in the terrain mesh
+    fy = (Y1 - y) / DEM_RES - 0.5
     ix = int(np.clip(math.floor(fx), 0, dem.shape[1] - 2))
     iy = int(np.clip(math.floor(fy), 0, dem.shape[0] - 2))
     tx, ty = fx - ix, fy - iy
