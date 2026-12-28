@@ -1610,6 +1610,15 @@ def build_walker(pos_xy, heading_deg):
     center.z = shoulders + 0.035 + head_h / 2       # chin above the collar, neck reaches into it
     build_head(arm, body, center, head_h)
 
+    # The imported root carries the glTF axis conversion as a quaternion, so turning it directly
+    # has no effect. An upright parent, facing -Y, does the moving and turning.
+    rig = root
+    rig.name = "WalkerRig"
+    root = link(bpy.data.objects.new("Walker", None))
+    root.empty_display_size = 0.3
+    for k in ("frames_per_m", "cycle", "idle_frame"):
+        root[k] = rig[k]
+    rig.parent = root
     gz = dem_z(*pos_xy)
     root.location = L(pos_xy[0], pos_xy[1], gz)
     root.rotation_euler = (0, 0, math.pi - math.radians(heading_deg))
